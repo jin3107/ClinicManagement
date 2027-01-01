@@ -24,10 +24,10 @@ A full-stack clinic management system with role-based access control for Admins,
 
 | Role | Capabilities |
 |---|---|
-| **SuperAdmin** | User management, role assignment, system configuration |
-| **Doctor** | View appointments, write prescriptions, manage exam records |
-| **Receptionist** | Patient intake, appointment scheduling, invoice generation |
-| **Patient** | Book appointments, view medical history, manage prescriptions |
+| **SuperAdmin** | Manage staff, doctors, service and medicine catalogs, work schedules |
+| **Doctor** | View appointments, manage exam records, write prescriptions |
+| **Receptionist** | Patient intake, appointment scheduling, invoicing |
+| **Patient** | Book appointments, view medical records, prescriptions and invoices |
 
 **Core modules:** Appointments · Work Schedules · Medical Exam Forms · Prescriptions · Invoices · Service & Medicine Catalogs · Reports (Revenue, Patient Count, Doctor Activity)
 
@@ -37,12 +37,14 @@ A full-stack clinic management system with role-based access control for Admins,
 
 ### Backend — `ClinicManagement.Server/`
 
-- **ASP.NET Core Web API** (.NET 8) — layered architecture: Controller → Service → Repository
+- **ASP.NET Core Web API** (.NET 8) — Clean Architecture (API, Application, Domain, Infrastructure), one handler per use case
 - **Entity Framework Core** (Code First) + **Pomelo MySQL** driver
 - **ASP.NET Core Identity** — users, roles, claims
 - **JWT Bearer Auth** — access token + refresh token (HttpOnly cookie)
+- **OTP password reset** — emailed with MailKit
+- **Quartz.NET** — daily cleanup of expired OTP codes
 - **Serilog** — structured logging to console + rolling file
-- **AutoMapper** — entity ↔ DTO mapping
+- **Hand-written mappers** — entity ↔ DTO mapping
 - **Swagger / OpenAPI** — auto-generated API docs (dev only)
 
 ### Frontend — `ClinicManagement.Client/`
@@ -61,23 +63,25 @@ A full-stack clinic management system with role-based access control for Admins,
 ClinicManagement/
 ├── ClinicManagement.Server/
 │   └── src/
-│       ├── ClinicManagement.API/          # Entry point, controllers, DI config
-│       ├── ClinicManagement.Services/     # Business logic
-│       ├── ClinicManagement.Repositories/ # Data access
-│       ├── ClinicManagement.Models/       # EF entities, DbContext, migrations
-│       ├── ClinicManagement.DTOs/         # Request/response DTOs + AutoMapper
-│       ├── ClinicManagement.Commons/      # Shared enums
-│       └── MayNghien.Infrastructures/    # Shared infrastructure library
+│       ├── ClinicManagement.API/             # Entry point, controllers, middleware
+│       ├── ClinicManagement.Application/     # Use-case handlers, interfaces, mappers
+│       ├── ClinicManagement.Domain/          # Entities and enums
+│       ├── ClinicManagement.Infrastructure/  # EF Core, migrations, repositories, auth, email, jobs
+│       ├── ClinicManagement.DTOs/            # Request/response DTOs
+│       ├── ClinicManagement.Commons/         # Shared enums
+│       └── MayNghien.Infrastructures/        # Shared infrastructure library
 │
 └── ClinicManagement.Client/
     └── src/
         ├── apis/         # One module per domain entity
-        ├── pages/        # Admin / Doctor / Receptionist / Patient / Auth
+        ├── pages/        # Admin / Doctor / Receptionist / Patient / Reports / Auth
         ├── components/
         ├── layout/
         ├── routers/
         └── scss/
 ```
+
+Dependencies point inwards: `Domain` does not reference `Application`, and `Application` does not reference `Infrastructure`.
 
 ---
 
@@ -99,7 +103,7 @@ ClinicManagement/
 #### 1. Clone the repository
 
 ```bash
-git clone https://github.com/<your-username>/ClinicManagement.git
+git clone https://github.com/jin3107/ClinicManagement.git
 cd ClinicManagement
 ```
 
@@ -119,13 +123,21 @@ Open `ClinicManagement.Server/src/ClinicManagement.API/appsettings.json` and fil
     "AccessTokenExpiresIn": 3600,
     "RefreshTokenExpiresIn": 10080
   },
-  "AllowedOrigins": ["http://localhost:5173"]
+  "AllowedOrigins": ["http://localhost:5173"],
+  "EmailSettings": {
+    "SmtpServer": "smtp.gmail.com",
+    "SmtpPort": 587,
+    "SmtpUsername": "your-email@gmail.com",
+    "SmtpPassword": "your-app-password",
+    "FromEmail": "your-email@gmail.com",
+    "FromName": "Clinic Management"
+  }
 }
 ```
 
 #### 3. Apply EF Core migrations
 
-Open **Package Manager Console** (Tools → NuGet → Package Manager Console), set the default project to `ClinicManagement.API`, then run:
+Open **Package Manager Console** (Tools → NuGet → Package Manager Console), set the default project to `ClinicManagement.Infrastructure` and the startup project to `ClinicManagement.API`, then run:
 
 ```powershell
 Update-Database
@@ -134,14 +146,14 @@ Update-Database
 Or via CLI from `ClinicManagement.Server/src/`:
 
 ```bash
-dotnet ef database update --project ClinicManagement.Models --startup-project ClinicManagement.API
+dotnet ef database update --project ClinicManagement.Infrastructure --startup-project ClinicManagement.API
 ```
 
 #### 4. Run the backend
 
-Open `ClinicManagement.Server/src/src.sln` in Visual Studio 2022, set `ClinicManagement.API` as the startup project, and press **F5**.
+Open `ClinicManagement.Server/src/src.sln` in Visual Studio 2022, set `ClinicManagement.API` as the startup project, select the `https` profile, and press **F5**.
 
-The API starts at the port shown in `Properties/launchSettings.json`.
+The API starts at `https://localhost:7032`, the base URL the frontend calls.
 Swagger UI is available at `/swagger` in Development mode.
 
 #### 5. Run the frontend
@@ -161,7 +173,7 @@ The app opens at `http://localhost:5173`.
 #### 1. Clone the repository
 
 ```bash
-git clone https://github.com/<your-username>/ClinicManagement.git
+git clone https://github.com/jin3107/ClinicManagement.git
 cd ClinicManagement
 ```
 
@@ -175,11 +187,12 @@ Same as [Step 2 above](#2-configure-the-backend) — edit `appsettings.json`.
 cd ClinicManagement.Server/src
 
 # Apply migrations
-dotnet ef database update --project ClinicManagement.Models --startup-project ClinicManagement.API
+dotnet ef database update --project ClinicManagement.Infrastructure --startup-project ClinicManagement.API
 
-# Start the API
+# Start the API on https://localhost:7032 (the URL the frontend calls)
+dotnet dev-certs https --trust
 cd ClinicManagement.API
-dotnet run
+dotnet run --launch-profile https
 ```
 
 Recommended VS Code extensions: **C# Dev Kit**, **ESLint**, **Prettier**.
@@ -196,14 +209,14 @@ npm run dev
 
 ### Option C — Docker
 
-> The API ships with a `Dockerfile`. A full `docker-compose.yml` (API + MySQL) is a planned addition — contributions welcome.
+The API ships with a `Dockerfile`. Build it from `ClinicManagement.Server/src/`, because it copies several projects.
 
 #### Build and run the API image manually
 
 ```bash
-cd ClinicManagement.Server/src/ClinicManagement.API
+cd ClinicManagement.Server/src
 
-docker build -t clinicmanagement-api .
+docker build -f ClinicManagement.API/Dockerfile -t clinicmanagement-api .
 
 docker run -d -p 8080:8080 \
   -e ConnectionStrings__DefaultConnection="Server=host.docker.internal;Port=3306;Database=ClinicManagement;User=root;Password=YOUR_PASSWORD;" \
@@ -218,19 +231,20 @@ The API is accessible at `http://localhost:8080`.
 
 ## API Overview
 
-Base URL: `https://localhost:<port>/api`
+Base URL: `https://localhost:<port>`
 
 | Prefix | Description |
 |---|---|
-| `/auth` | Register, login, refresh token, logout |
+| `/authentication` | Register, login, refresh token, OTP password reset, logout |
 | `/bacsi` | Doctor management |
 | `/benhnhan` | Patient management |
 | `/lichhen` | Appointments |
 | `/lichlamviec` | Work schedules |
 | `/phieukham` | Medical exam forms |
+| `/phieukhamdichvu` | Services attached to an exam |
 | `/donthuoc` | Prescriptions |
 | `/hoadon` | Invoices |
-| `/danhmucdichuv` | Service catalog |
+| `/danhmucdichvu` | Service catalog |
 | `/danhmucthuoc` | Medicine catalog |
 | `/nhanvien` | Staff management |
 
@@ -249,6 +263,8 @@ Full interactive docs available at `/swagger` when running in Development mode.
 | `Jwt__AccessTokenExpiresIn` | Access token lifetime (seconds) | `3600` |
 | `Jwt__RefreshTokenExpiresIn` | Refresh token lifetime (minutes) | `10080` |
 | `AllowedOrigins__0` | CORS allowed origin | `http://localhost:5173` |
+| `EmailSettings__SmtpUsername` | SMTP account used to send OTP mail | `your-email@gmail.com` |
+| `EmailSettings__SmtpPassword` | SMTP app password | `your-app-password` |
 
 ---
 
